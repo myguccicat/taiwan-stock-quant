@@ -16,3 +16,4 @@ watchlist_backup_*.py
 t.pytype*
 market_data_cache.pkl
 *.csv
+ohlc_cache.pkl
