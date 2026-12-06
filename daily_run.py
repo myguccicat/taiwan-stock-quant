@@ -11,11 +11,13 @@ from sklearn.ensemble import RandomForestRegressor
 from watchlist import ALL_STOCKS
 import warnings
 from send_market_briefing_line import send_line
+from signal_tracking import OBSERVE_BANNER, format_rank_lines, append_signal_log, intraday_warning_lines  # 2026-12-06 觀察模式
 warnings.filterwarnings("ignore")
 
 BASE_DIR    = os.path.dirname(os.path.abspath(__file__))
 LOG_FILE    = os.path.join(BASE_DIR, "daily_log.txt")
 SIGNAL_FILE = os.path.join(BASE_DIR, "today_signal.txt")
+SIGNAL_LOG_FILE = os.path.join(BASE_DIR, "signal_log.csv")   # 每天前10名的紀錄，供 signal_outcomes.py 對照真實隔天開盤價
 
 # ── 產業分群、特徵清單：直接從 day28_sector_ranking.py 匯入 ──
 # 2026-09-21 統一：原本這裡另外複製一份 SECTOR_MAP，跟 day28 手動同步，
@@ -234,6 +236,13 @@ def main():
     except:
         today_chg = pd.Series(dtype=float)
 
+    # ── 6.5 記錄今日前10名（觀察模式：之後對照真實隔天開盤價）────
+    try:
+        n_logged = append_signal_log(SIGNAL_LOG_FILE, latest_date, ranking, prices, mkt_ok, SECTOR_MAP, today)
+        log(f"訊號紀錄已寫入 signal_log.csv：{latest_date.date()} 前{n_logged}名")
+    except Exception as e:
+        log(f"訊號紀錄寫入失敗（不影響報告）：{e}")
+
     # ── 7. 輸出報告 ───────────────────────────────
     lines = []
     lines.append(f"{'='*50}")
@@ -244,21 +253,15 @@ def main():
     lines.append(f"  分析股票：{len(names)} 檔")
     lines.append(f"{'='*50}")
 
+    # 2026-12-06 觀察模式：回測在可執行進場（隔天開盤）下看不到優勢（PROJECT_LOG 4.16~4.17），
+    # 報告只作記錄與觀察；訊號日收漲停者標示不可買。模型與排名邏輯不變。
+    lines.extend(intraday_warning_lines(latest_date))   # 盤中補跑時才有內容
+    lines.extend(OBSERVE_BANNER)
     if mkt_ok:
-        lines.append(f"\n  【模型看多 — 前5名】")
-        for i, (_, row) in enumerate(top5.iterrows(), 1):
-            name    = row["stock"]
-            sector  = SECTOR_MAP.get(name, "其他")
-            chg     = today_chg.get(name, float("nan"))
-            chg_str = f"今日 {chg:+.2f}%" if not pd.isna(chg) else ""
-            lines.append(f"  {i}. {name:<12} [{sector}]  分數:{row['score']:+.5f}  {chg_str}")
-        lines.append(f"\n  【模型看空 — 後5名】")
-        for i, (_, row) in enumerate(bot5.iterrows(), 1):
-            name    = row["stock"]
-            sector  = SECTOR_MAP.get(name, "其他")
-            chg     = today_chg.get(name, float("nan"))
-            chg_str = f"今日 {chg:+.2f}%" if not pd.isna(chg) else ""
-            lines.append(f"  {i}. {name:<12} [{sector}]  分數:{row['score']:+.5f}  {chg_str}")
+        lines.append(f"\n  【模型排名前5 — 觀察用，非買進建議】")
+        lines.extend(format_rank_lines(top5, today_chg, SECTOR_MAP, flag_limit=True))
+        lines.append(f"\n  【模型排名後5 — 僅供避開參考】")
+        lines.extend(format_rank_lines(bot5, today_chg, SECTOR_MAP, flag_limit=False))
     else:
         lines.append(f"\n  ⚠ 大盤過濾觸發，建議今日空手觀望")
 
